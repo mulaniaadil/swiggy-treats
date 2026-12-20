@@ -68,7 +68,11 @@ function notify(a, b) {
     if (!o.done && m.done) toast(`${m.name} finished choosing`);
     if (o.paid !== m.paid && m.paid && !m.isHost) toast(`${m.name} marked their share as paid (demo)`);
   }
-  if (a.mode !== b.mode && !isHost()) toast(b.mode === "treat" ? `${hostName()} is treating everyone now 🎉` : "This order is now split by what each person orders");
+  if ((a.mode !== b.mode || a.cap !== b.cap) && !isHost()) toast(b.mode === "treat" ? `${hostName()} is treating everyone now 🎉` : b.mode === "chipin" ? `${hostName()} covers up to ${inr(b.cap)} of your share 🤝` : "This order is now split by what each person orders");
+  if (b.pickup?.collectorId && b.pickup.collectorId !== a.pickup?.collectorId) {
+    const c = b.members.find((m) => m.id === b.pickup.collectorId);
+    if (c) toast(c.id === G.me?.memberId ? "You're collecting the order at the gate 🛵" : `${c.name} will collect the order 🛵`);
+  }
   if (!a.cart && b.cart && !isHost()) toast("The Swiggy cart is ready. See the bill in Review & pay");
   if (!a.locked && b.locked && !isHost()) toast("Ordering has closed");
   if (!a.completed && b.completed) { toast("Squad Credits earned! 🎉"); confetti(); }
@@ -96,9 +100,9 @@ function tickCountdown() {
   if (c && c.text === "Closing now…" && !G.group.locked) poll();
 }
 function modeBadge(g) {
-  return g.mode === "treat"
-    ? `<span class="badge badge-overall">🎉 Treat · ${esc(hostName())} pays</span>`
-    : `<span class="badge badge-value">🧾 Split · everyone pays their share</span>`;
+  if (g.mode === "treat") return `<span class="badge badge-overall">🎉 Treat · ${esc(hostName())} pays</span>`;
+  if (g.mode === "chipin") return `<span class="badge badge-chip">🤝 Chip-in · ${esc(hostName())} covers ${inr(g.cap)} each</span>`;
+  return `<span class="badge badge-value">🧾 Split · everyone pays their share</span>`;
 }
 function renderHead() {
   const g = G.group, r = g.restaurant, c = countdownText();
@@ -178,6 +182,7 @@ function renderMenu() {
       <label class="ml-auto flex items-center gap-2 text-sm font-semibold cursor-pointer select-none"><span class="toggle ${G.vegOnly ? "on" : ""}"><input type="checkbox" id="veg-only" ${G.vegOnly ? "checked" : ""} class="sr-only"><i></i></span>${dot(true)} Veg only</label>
     </div>
     <div class="relative mt-4"><input id="menu-q" class="input !py-3 !pl-10" placeholder="Search for dishes" value="${esc(G.q)}"><svg class="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></div>
+    ${!q && G.me ? groupPicks() : ""}
     <div class="flex gap-2 overflow-x-auto mt-3 pb-1 no-scrollbar" id="cat-nav">${cats.map((c, i) => `<button class="cat-chip" data-cat="${i}">${esc(c.title)} <span class="text-muted">${c.items.length}</span></button>`).join("")}</div>
     <div id="menu-body">${cats.length ? cats.map((c, ci) => `<div id="cat-${ci}" class="pt-6 scroll-mt-24"><div class="font-extrabold text-[17px]">${esc(c.title)} <span class="text-muted font-semibold">(${c.items.length})</span></div>${c.items.map((it) => itemRow(it, left)).join("")}</div>`).join("")
       : `<div class="py-12 text-center text-muted">No dishes match${G.q ? ` “${esc(G.q)}”` : ""}${G.vegOnly ? " in veg" : ""}.</div>`}</div>`;
@@ -186,6 +191,40 @@ function renderMenu() {
   $("veg-only").addEventListener("change", (e) => { G.vegOnly = e.target.checked; renderMenu(); });
   $("cat-nav").addEventListener("click", (e) => { const b = e.target.closest("[data-cat]"); if (b) $(`cat-${b.dataset.cat}`).scrollIntoView({ behavior: "smooth" }); });
 }
+
+// Dishes friends in this group already picked, so deciding is easier. One tap adds the exact same dish and size.
+function groupPicks() {
+  const picks = new Map();
+  for (const m of G.group.members) {
+    if (m.id === G.me?.memberId) continue;
+    for (const l of m.lines) {
+      const k = keyOf(l);
+      const p = picks.get(k) || { line: l, who: [] };
+      if (!p.who.includes(m)) p.who.push(m);
+      picks.set(k, p);
+    }
+  }
+  const list = [...picks.values()].filter((p) => !G.vegOnly || p.line.isVeg).sort((a, b) => b.who.length - a.who.length).slice(0, 8);
+  G.picks = list.map((p) => p.line);
+  if (!list.length || !canPick()) return "";
+  return `<div class="mt-4"><div class="text-xs font-bold text-muted uppercase tracking-wider">Picked by your group</div>
+    <div class="flex gap-3 overflow-x-auto mt-2 pb-1 no-scrollbar">${list.map((p, i) => `
+      <div class="pick">
+        ${p.line.imageUrl ? `<img src="${esc(p.line.imageUrl)}" alt="" loading="lazy" onerror="this.remove()">` : `<div class="ph"></div>`}
+        <div class="p-2.5"><div class="flex items-center gap-1.5">${dot(p.line.isVeg)}<span class="text-[13px] font-bold truncate">${esc(p.line.name)}</span></div>
+          ${p.line.label ? `<div class="text-[11px] text-muted truncate">${esc(p.line.label)}</div>` : ""}
+          <div class="flex items-center gap-1.5 mt-1.5"><div class="flex -space-x-1.5">${p.who.slice(0, 3).map((m) => avatar(m, 18)).join("")}</div><span class="text-[11px] text-muted truncate">${esc(p.who.map((m) => m.name).join(", "))}</span></div>
+          <div class="flex items-center justify-between mt-2"><span class="text-sm font-bold">${inr(p.line.price)}</span><button class="same-btn" data-same="${i}">+ Same</button></div></div>
+      </div>`).join("")}</div></div>`;
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-same]");
+  if (!b || !G.picks) return;
+  const l = G.picks[Number(b.dataset.same)];
+  if (!l) return;
+  if (!G.me) return openJoin();
+  putLine({ id: l.id, name: l.name, isVeg: l.isVeg, imageUrl: l.imageUrl, choices: (l.choices || []).map((c) => ({ ...c })), label: l.label || "", price: l.price, qty: 1 });
+});
 
 function itemRow(it, left) {
   const qty = G.lines.filter((l) => l.id === it.id).reduce((s, l) => s + l.qty, 0);
@@ -306,7 +345,9 @@ function openJoin() {
   const g = G.group, r = g.restaurant, hostIdent = ident.host(GID), c = countdownText();
   const how = g.mode === "treat"
     ? `${esc(hostName())} is paying for everyone.${g.cap ? ` Pick anything up to <b>${inr(g.cap)}</b>.` : " Pick what you'd like."}`
-    : "Pick your own food. You'll pay your share: your food plus a fair part of delivery and taxes.";
+    : g.mode === "chipin"
+      ? `${esc(hostName())} covers the first <b>${inr(g.cap)}</b> of your share. Order more if you like: you only pay the extra.`
+      : "Pick your own food. You'll pay your share: your food plus a fair part of delivery and taxes.";
   sheet(`
     <div class="rounded-2xl overflow-hidden bg-brand-50 h-28 relative -mx-1">${r.imageUrl ? `<img src="${esc(r.imageUrl)}" class="w-full h-full object-cover" alt="" onerror="this.remove()">` : ""}
       <div class="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent"></div>
@@ -367,6 +408,7 @@ function renderSide() {
   const parts = [];
   parts.push(G.me ? myOrderCard() : `<div class="card p-5"><div class="font-bold">Hungry?</div><p class="text-sm text-muted mt-1">Join the group to add your own food.</p><button class="btn-primary w-full mt-4" onclick="openJoin()">Join this order</button></div>`);
   parts.push(dashboardCard());
+  parts.push(pickupCard());
   $("side").innerHTML = parts.join("");
 }
 
@@ -384,6 +426,7 @@ function myOrderCard() {
     <div class="flex justify-between items-center mt-1 pt-3 border-t border-line"><span class="text-sm text-muted">Your item total</span><span class="font-extrabold">${inr(total)}</span></div>
     ${cap != null ? `<div class="mt-3"><div class="flex justify-between text-xs font-semibold"><span class="text-muted">Your limit</span><span>${inr(total)} of ${inr(cap)}</span></div><div class="bar mt-1.5"><div style="width:${Math.min(100, (total / cap) * 100)}%"></div></div></div>` : ""}
     ${G.group.mode === "treat" && !isHost() && G.lines.length ? `<div class="text-xs text-veg font-semibold mt-3">🎉 ${esc(hostName())} is paying for this</div>` : ""}
+    ${G.group.mode === "chipin" && !isHost() && G.lines.length ? `<div class="mt-3 rounded-xl bg-[#EEF0FB] text-[#3B44B5] text-xs p-2.5"><b>🤝 ${esc(hostName())} covers ${inr(G.group.cap)}</b> of your share. ${total > G.group.cap ? `Your food is ${inr(total - G.group.cap)} over, so you'll pay about that plus a little delivery and tax.` : "Your food fits. You may owe a few rupees of delivery and tax."} Exact amount after the Swiggy cart is updated.</div>` : ""}
     ${G.lines.length && canPick() ? `<button class="${done ? "btn-secondary" : "btn-primary"} w-full mt-4" onclick="setStatus({done:${!done}})">${done ? "✓ Done. Tap to keep editing" : "I'm done choosing"}</button>` : ""}
   </div>`;
 }
@@ -397,7 +440,7 @@ function dashboardCard() {
       <div class="flex items-center gap-3">
         ${avatar(m)}
         <div class="flex-1 min-w-0"><div class="font-semibold text-sm truncate">${esc(m.name)}${m.id === G.me?.memberId ? " <span class='text-muted font-medium'>(you)</span>" : ""}</div>
-          <div class="text-xs text-muted">${m.items ? `${m.items} item${m.items === 1 ? "" : "s"}` : "No items yet"}${m.diet ? ` · ${m.diet === "veg" ? "Veg" : "Non-veg"}` : ""}</div></div>
+          <div class="text-xs text-muted">${m.items ? `${m.items} item${m.items === 1 ? "" : "s"}` : "No items yet"}${m.diet ? ` · ${m.diet === "veg" ? "Veg" : "Non-veg"}` : ""}${m.newUser ? ` · <span class="text-veg font-semibold">New to Swiggy</span>` : ""}${G.group.pickup?.collectorId === m.id ? " · 🛵 Collecting" : ""}</div></div>
         <div class="text-right"><div class="text-sm font-bold">${inr(m.subtotal)}</div>${status(m)}</div>
         ${isHost() && !m.isHost ? `<button class="text-muted hover:text-nonveg px-1" title="Remove ${esc(m.name)}" onclick="removeMember('${esc(m.id)}')">✕</button>` : ""}
       </div>
@@ -406,6 +449,7 @@ function dashboardCard() {
   return `<div class="card p-5">
     <div class="flex items-center justify-between"><div class="font-extrabold text-lg">Group order</div>${c ? `<span class="countdown ${c.urgent ? "urgent" : ""}" data-countdown>${esc(c.text)}</span>` : `<span class="flex items-center gap-1.5 text-xs text-muted"><span class="dotlive"></span>Live</span>`}</div>
     <div class="grid grid-cols-4 gap-2 mt-3">${stat(t.joined, "joined")}${stat(t.added, "added items")}${stat(t.done, "done")}${stat(inr(t.menu), "item value")}</div>
+    ${t.newUsers ? `<div class="mt-2 rounded-xl bg-[#E8F6F0] text-[#0B6B4F] text-xs font-semibold px-3 py-2">🌱 ${t.newUsers} ${t.newUsers === 1 ? "person is" : "people are"} new to Swiggy, brought in by this group</div>` : ""}
     <ul class="divide-y divide-line mt-2">${people}</ul>
     <div class="flex justify-between items-center pt-3 border-t border-line text-sm"><span class="text-muted">${t.items} item${t.items === 1 ? "" : "s"} across ${t.added} ${t.added === 1 ? "person" : "people"}</span><span class="font-extrabold">${inr(t.menu)}</span></div>
     <div class="grid ${isHost() ? "grid-cols-2" : "grid-cols-1"} gap-2 mt-4">
@@ -415,6 +459,31 @@ function dashboardCard() {
     ${isHost() ? `<button class="btn-ghost w-full mt-1 text-xs" onclick="toggleLock()">${g.locked ? "Reopen ordering" : "Close ordering now"}</button>` : ""}
   </div>`;
 }
+
+// ---------- gate pickup ----------
+// Delivery partners can't enter the halls, so one person meets them at one point. Shared with the group only.
+function pickupCard() {
+  const g = G.group, p = g.pickup || {}, c = g.members.find((m) => m.id === p.collectorId);
+  const mine = c && c.id === G.me?.memberId;
+  const hostCtl = isHost() ? `
+    <div class="flex gap-2 mt-3"><input id="pk-point" class="input !py-2 text-sm flex-1" maxlength="60" placeholder="e.g. LBS Hall main gate" value="${esc(p.point || "")}"><button class="btn-secondary !py-2 !px-3 text-sm" onclick="savePickupPoint()">Save</button></div>
+    <select id="pk-who" class="input !py-2 text-sm mt-2" onchange="setCollector(this.value)"><option value="">Who collects? Nobody yet</option>${g.members.map((m) => `<option value="${esc(m.id)}" ${m.id === p.collectorId ? "selected" : ""}>${esc(m.name)}${m.isHost ? " (you)" : ""}</option>`).join("")}</select>` : "";
+  const volunteer = G.me && !isHost() ? (mine ? `<button class="btn-ghost w-full mt-2 text-xs" onclick="setCollector('')">I can't collect any more</button>` : !c ? `<button class="btn-secondary w-full mt-3 !py-2.5 text-sm" onclick="setCollector('${esc(G.me.memberId)}')">🙋 I'll collect it</button>` : "") : "";
+  return `<div class="card p-5">
+    <div class="flex items-center gap-2"><span class="text-lg">🛵</span><div class="font-extrabold text-lg flex-1">Gate pickup</div></div>
+    <div class="mt-2 text-sm"><div class="flex gap-2"><span class="text-muted w-20 shrink-0">Meet at</span><b>${p.point ? esc(p.point) : `<span class="text-muted font-medium">Not set yet</span>`}</b></div>
+      <div class="flex gap-2 mt-1"><span class="text-muted w-20 shrink-0">Collector</span>${c ? `<b>${esc(c.name)}${mine ? " (you)" : ""}</b>` : `<span class="text-muted">Nobody yet</span>`}</div></div>
+    ${hostCtl}${volunteer}
+    <p class="text-[11px] text-muted mt-3">Delivery partners can't enter the halls, so one person meets them. Shared with the group only, not sent to Swiggy.</p>
+  </div>`;
+}
+async function setPickup(body) {
+  try { G.group = await api(`/api/groups/${GID}/pickup`, { method: "POST", body, token: G.me.token }); renderAll(true); return true; }
+  catch (e) { toast(e.message, "err"); return false; }
+}
+async function savePickupPoint() { if (await setPickup({ point: $("pk-point").value })) toast("Pickup point saved"); }
+function setCollector(id) { setPickup({ collectorId: id || null }); }
+window.savePickupPoint = savePickupPoint; window.setCollector = setCollector;
 
 async function removeLine(memberId, idx) {
   const m = G.group.members.find((x) => x.id === memberId);
@@ -463,26 +532,35 @@ function renderCheckout() {
       <div class="grid sm:grid-cols-2 gap-2 mt-2">${people.map((m) => `<div class="flex items-center gap-2 rounded-xl bg-[#F7F7F9] px-3 py-2">${avatar(m, 24)}<span class="text-sm font-semibold flex-1 truncate">${esc(m.name)}</span><span class="text-xs text-muted">${m.items} item${m.items === 1 ? "" : "s"}</span><span class="text-sm font-bold">${inr(m.subtotal)}</span></div>`).join("")}</div></div>` : ""}
   </div>`;
   // DOM order (order, bill, credits) is the phone order; on desktop the bill sits in its own right column.
+  const credits = creditsCard();
   $("view").innerHTML = `<div class="grid lg:grid-cols-[1fr_420px] gap-5 items-start">
-    <div class="lg:col-start-1 lg:row-start-1">${order}</div>
-    <div class="lg:col-start-2 lg:row-start-1 lg:row-span-2 lg:sticky lg:top-24">${payCard()}</div>
-    <div class="lg:col-start-1 lg:row-start-2">${creditsCard()}</div>
+    <div class="space-y-5">${order}<div class="hidden lg:block">${credits}</div></div>
+    <div class="space-y-5 lg:sticky lg:top-24">${payCard()}<div class="lg:hidden">${credits}</div></div>
   </div>`;
 }
 
 function modeSwitch() {
   const g = G.group;
   if (!isHost()) return "";
-  return `<div class="seg seg-sm w-full mt-3">
-    <button class="${g.mode === "treat" ? "on" : ""}" onclick="switchMode('treat')">🎉 Treat · I pay</button>
-    <button class="${g.mode === "split" ? "on" : ""}" onclick="switchMode('split')">🧾 Split</button></div>`;
+  return `<div class="seg seg-3 w-full mt-3">
+    <button class="${g.mode === "treat" ? "on" : ""}" onclick="switchMode('treat')">🎉 Treat</button>
+    <button class="${g.mode === "chipin" ? "on" : ""}" onclick="switchMode('chipin')">🤝 Chip-in</button>
+    <button class="${g.mode === "split" ? "on" : ""}" onclick="switchMode('split')">🧾 Split</button></div>
+    ${g.mode === "chipin" ? `<div class="flex items-center gap-2 mt-2 text-sm"><span class="text-muted">You cover per person: ₹</span><input id="chip-amt" type="number" min="50" step="10" value="${g.cap || ""}" class="w-24 border border-line rounded-lg px-2.5 py-1.5 font-bold"><button class="btn-secondary !py-1.5 !px-3 text-sm" onclick="switchMode('chipin', Number($('chip-amt').value))">Update</button></div>` : ""}`;
 }
-async function switchMode(mode) {
-  if (G.group.mode === mode) return;
+// A starting chip-in amount: the median friend's food, rounded down to ₹50.
+function suggestChip() {
+  const f = G.group.members.filter((m) => !m.isHost && m.subtotal).map((m) => m.subtotal).sort((a, b) => a - b);
+  const mid = f.length ? f[Math.floor((f.length - 1) / 2)] : 200;
+  return Math.max(50, Math.floor(mid / 50) * 50);
+}
+async function switchMode(mode, amount) {
+  if (G.group.mode === mode && amount === undefined) return;
+  const cap = mode === "chipin" ? amount || G.group.cap || suggestChip() : mode === "treat" && G.group.mode === "treat" ? G.group.cap : null;
   G.busy = "mode";
   try {
-    G.group = await api(`/api/groups/${GID}/mode`, { method: "POST", body: { mode, cap: G.group.cap }, token: G.me.token });
-    toast(mode === "treat" ? "Treat mode: you pay the whole bill" : "Split mode: everyone pays their share");
+    G.group = await api(`/api/groups/${GID}/mode`, { method: "POST", body: { mode, cap }, token: G.me.token });
+    toast(mode === "treat" ? "Treat mode: you pay the whole bill" : mode === "chipin" ? `Chip-in: you cover up to ${inr(cap)} of each friend's share` : "Split mode: everyone pays their share");
     if (mode === "treat") confetti();
   } catch (e) { toast(e.message, "err"); }
   G.busy = null; renderAll(true);
@@ -517,7 +595,9 @@ function payCard() {
     <details class="mt-2"><summary class="text-xs font-semibold text-muted">Swiggy cart items (${g.cart.items.reduce((s, i) => s + i.qty, 0)})</summary>
       <ul class="mt-2 space-y-1 text-xs">${g.cart.items.map((i) => `<li class="flex gap-2"><span class="flex-1">${i.qty} × ${esc(i.name)}${i.label ? ` <span class="text-muted">(${esc(i.label)})</span>` : ""}</span><span>${inr(i.listTotal ?? i.total)}</span></li>`).join("")}</ul>
       <p class="text-[11px] text-muted mt-2">Prices come from Swiggy's cart. Some restaurants add default options, so the cart can differ from menu prices.</p></details>`;
-  const ready = `<div class="flex items-center gap-2 mt-4 rounded-xl bg-[#E8F6F0] text-[#0B6B4F] px-3 py-2.5 text-sm font-semibold"><span class="w-5 h-5 rounded-full bg-veg text-white grid place-items-center text-[10px] shrink-0">✓</span>Swiggy cart updated. Not ordered yet: ${esc(hostName())} reviews and pays in the Swiggy app.</div>`;
+  const pk = g.pickup || {}, collector = g.members.find((m) => m.id === pk.collectorId);
+  const ready = `<div class="flex items-center gap-2 mt-4 rounded-xl bg-[#E8F6F0] text-[#0B6B4F] px-3 py-2.5 text-sm font-semibold"><span class="w-5 h-5 rounded-full bg-veg text-white grid place-items-center text-[10px] shrink-0">✓</span>Swiggy cart updated. Not ordered yet: ${esc(hostName())} reviews and pays in the Swiggy app.</div>
+    ${pk.point || collector ? `<div class="mt-2 text-sm rounded-xl bg-[#F7F7F9] px-3 py-2.5">🛵 ${collector ? `<b>${esc(collector.name)}</b> collects` : "Collect"}${pk.point ? ` at <b>${esc(pk.point)}</b>` : ""}${collector ? "" : ` · <span class="text-muted">nobody's collecting yet</span>`}</div>` : ""}`;
 
   let pay;
   if (g.mode === "treat") {
@@ -525,20 +605,23 @@ function payCard() {
       <div class="flex items-center gap-3">${avatar(hostM(), 36)}<div class="flex-1"><div class="font-extrabold">${esc(hostName())} pays for everyone</div><div class="text-xs text-muted">${b.rows.length} ${b.rows.length === 1 ? "person" : "people"} eating · nobody else pays anything</div></div><div class="font-extrabold text-xl">${inr(b.toPay)}</div></div>
       <ul class="mt-3 space-y-1.5">${b.rows.map((r) => `<li class="flex items-center gap-2 text-sm"><span class="flex-1">${esc(r.name)}'s food</span><span class="text-muted">${inr(r.food)}</span><span class="tag tag-real">Treated</span></li>`).join("")}</ul></div>`;
   } else {
+    const chip = g.mode === "chipin";
+    const status = (r) => r.isHost ? `<span class="tag">Pays Swiggy</span>` : !r.owes ? `<span class="tag tag-real">Covered</span>` : r.paid ? `<span class="tag tag-real">Paid</span>` : `<span class="tag tag-sim">Pending</span>`;
     pay = `<div class="mt-4">
       <div class="flex items-center justify-between"><div class="font-bold">Who pays what</div><span class="tag tag-sim">Demo payments</span></div>
-      <div class="text-xs text-muted mt-1">Each person pays Swiggy's price for their own food, plus a share of delivery, taxes and discounts (${inr(b.extras)}) in proportion to their food.</div>
-      <table class="w-full text-sm mt-3"><thead><tr class="text-[11px] text-muted text-left"><th class="font-semibold pb-1.5">Person</th><th class="font-semibold pb-1.5 text-right">Food</th><th class="font-semibold pb-1.5 text-right">+ Share</th><th class="font-semibold pb-1.5 text-right">Owes</th><th></th></tr></thead>
+      <div class="text-xs text-muted mt-1">${chip ? `Each share is the person's own food plus a fair part of delivery and taxes. ${esc(hostName())} covers the first ${inr(g.cap)} of every friend's share; friends pay only what's above it.` : `Each person pays Swiggy's price for their own food, plus a share of delivery, taxes and discounts (${inr(b.extras)}) in proportion to their food.`}</div>
+      <table class="w-full text-sm mt-3"><thead><tr class="text-[11px] text-muted text-left"><th class="font-semibold pb-1.5">Person</th>${chip ? `<th class="font-semibold pb-1.5 text-right">Share</th><th class="font-semibold pb-1.5 text-right">Covered</th>` : `<th class="font-semibold pb-1.5 text-right">Food</th><th class="font-semibold pb-1.5 text-right">+ Share</th>`}<th class="font-semibold pb-1.5 text-right">Pays</th><th></th></tr></thead>
         <tbody>${b.rows.map((r) => `<tr class="border-t border-line ${r.memberId === G.me?.memberId ? "bg-brand-50/50" : ""}">
           <td class="py-2"><div class="flex items-center gap-2">${avatar(G.group.members.find((m) => m.id === r.memberId), 22)}<span class="font-semibold">${esc(r.name)}</span></div></td>
-          <td class="text-right">${inr(r.food)}</td><td class="text-right text-muted">${inr(r.extras)}</td><td class="text-right font-extrabold">${inr(r.share)}</td>
-          <td class="text-right pl-2">${r.isHost ? `<span class="tag">Pays Swiggy</span>` : r.paid ? `<span class="tag tag-real">Paid</span>` : `<span class="tag tag-sim">Pending</span>`}</td></tr>`).join("")}
-          <tr class="border-t-2 border-ink/80 font-extrabold"><td class="py-2">Total</td><td class="text-right">${inr(b.rows.reduce((s, r) => s + r.food, 0))}</td><td class="text-right">${inr(b.rows.reduce((s, r) => s + r.extras, 0))}</td><td class="text-right">${inr(b.rows.reduce((s, r) => s + r.share, 0))}</td><td></td></tr></tbody></table>
-      <div class="text-xs text-muted mt-1">Adds up to ${inr(b.toPay)}, exactly Swiggy's bill.</div>
+          ${chip ? `<td class="text-right">${inr(r.share)}</td><td class="text-right text-veg">${r.isHost ? "" : "−" + inr(r.covered)}</td>` : `<td class="text-right">${inr(r.food)}</td><td class="text-right text-muted">${inr(r.extras)}</td>`}
+          <td class="text-right font-extrabold">${inr(r.isHost ? (chip ? b.hostPays : r.share) : r.owes)}</td>
+          <td class="text-right pl-2">${status(r)}</td></tr>`).join("")}
+          <tr class="border-t-2 border-ink/80 font-extrabold"><td class="py-2">Total</td>${chip ? `<td class="text-right">${inr(b.toPay)}</td><td class="text-right text-veg">−${inr(b.covered)}</td>` : `<td class="text-right">${inr(b.rows.reduce((s, r) => s + r.food, 0))}</td><td class="text-right">${inr(b.rows.reduce((s, r) => s + r.extras, 0))}</td>`}<td class="text-right">${inr(b.toPay)}</td><td></td></tr></tbody></table>
+      <div class="text-xs text-muted mt-1">${chip ? `${esc(hostName())}'s ${inr(b.hostPays)} includes the ${inr(b.covered)} chipped in for friends. ` : ""}Adds up to ${inr(b.toPay)}, exactly Swiggy's bill.</div>
       <div class="mt-4 rounded-xl bg-[#F7F7F9] p-3">
         <div class="flex justify-between text-sm font-semibold"><span>Paid back to ${esc(hostName())}</span><span>${inr(b.collected)} of ${inr(b.owed)}</span></div>
         <div class="bar mt-2"><div style="width:${b.owed ? Math.round((b.collected / b.owed) * 100) : 0}%;background:#0F8A65"></div></div>
-        <div class="text-xs text-muted mt-1.5">${b.rows.filter((r) => !r.isHost && r.paid).length} of ${b.rows.filter((r) => !r.isHost).length} friends paid${b.pending > 0 ? ` · ${inr(b.pending)} pending` : b.owed ? " · all settled 🎉" : ""}</div>
+        <div class="text-xs text-muted mt-1.5">${b.rows.filter((r) => !r.isHost && r.owes && r.paid).length} of ${b.rows.filter((r) => !r.isHost && r.owes).length} friends paid${b.pending > 0 ? ` · ${inr(b.pending)} pending` : b.owed ? " · all settled 🎉" : " · nobody owes anything"}</div>
       </div>
       ${myPayAction(b)}
       ${isHost() ? hostPayActions(b) : ""}
@@ -548,19 +631,65 @@ function payCard() {
   const hostBtns = isHost() ? `<div class="grid grid-cols-1 gap-2 mt-4">
       <button class="btn-secondary" ${G.busy ? "disabled" : ""} onclick="buildCart()">${G.busy === "cart" ? `<span class="inline-flex items-center gap-2"><span class="spinner"></span>Updating…</span>` : "Update Swiggy cart again"}</button>
     </div>` : "";
-  return `<div class="card p-5 md:p-6 pop" id="bill">${head}${ready}${charges}${pay}${hostBtns}</div>`;
+  return `<div class="card p-5 md:p-6 pop" id="bill">${head}${ready}${charges}${offersBlock()}${pay}${hostBtns}</div>`;
 }
+
+// ---------- group offers: real Swiggy savings and coupons for this cart ----------
+function offersBlock() {
+  const g = G.group, c = g.cart, sv = c.savings || {}, cp = c.coupons;
+  const saved = [
+    sv.itemDeals >= 1 ? `<li class="flex justify-between"><span>Restaurant deals on items</span><span>−${inr(sv.itemDeals)}</span></li>` : "",
+    sv.coupon ? `<li class="flex justify-between"><span>Coupon <b>${esc(sv.coupon.code || "")}</b> applied</span><span>−${inr(sv.coupon.amount)}</span></li>` : "",
+    sv.freeDelivery ? `<li class="flex justify-between"><span>Free delivery</span><span>✓</span></li>` : "",
+  ].filter(Boolean);
+  const list = cp?.list || [];
+  const coupons = list.length ? `<ul class="mt-2 space-y-2">${list.map((k) => `
+      <li class="coupon ${k.applicable === false ? "off" : ""}">
+        <div class="flex-1 min-w-0"><div class="flex items-center gap-2"><span class="code">${esc(k.code)}</span>${k.discount ? `<span class="text-xs font-bold text-veg">Save ${inr(k.discount)}</span>` : ""}</div>
+          ${k.title ? `<div class="text-xs mt-1">${esc(k.title)}</div>` : ""}${k.detail ? `<div class="text-[11px] text-muted">${esc(k.detail)}</div>` : ""}
+          ${k.applicable === false && k.message ? `<div class="text-[11px] text-[#B5560A] font-semibold mt-0.5">${esc(k.message)}</div>` : ""}</div>
+        ${sv.coupon?.code === k.code ? `<span class="tag tag-real">Applied ✓</span>` : isHost() && k.applicable !== false ? `<button class="same-btn" ${G.busy ? "disabled" : ""} onclick="applyCoupon('${esc(k.code)}')">Apply</button>` : k.applicable ? `<span class="tag">Available</span>` : ""}
+      </li>`).join("")}</ul>`
+    : `<p class="text-xs text-muted mt-1.5">${cp?.error ? esc(cp.error) : "Swiggy has no coupons for this restaurant right now."} Swiggy lists cash-on-delivery coupons here; app-only payment offers show up in the Swiggy app at checkout.</p>`;
+  const codeBox = isHost() ? `<div class="flex gap-2 mt-3"><input id="coupon-code" class="input !py-2 text-sm flex-1" maxlength="30" placeholder="Have a code? e.g. from the Swiggy app" style="text-transform:uppercase" value="${esc(G.couponDraft || "")}" oninput="G.couponDraft=this.value"><button class="btn-secondary !py-2 !px-3 text-sm" ${G.busy ? "disabled" : ""} onclick="applyCoupon($('coupon-code').value)">${G.busy === "coupon" ? "Applying…" : "Apply"}</button></div>
+    <button class="text-[11px] text-muted underline mt-1.5" onclick="refreshCoupons()">Check Swiggy for coupons again</button>` : "";
+  return `<div class="mt-4 rounded-2xl border border-line p-4">
+    <div class="flex items-center gap-2"><span>🏷️</span><div class="font-bold flex-1">Group offers</div><span class="tag tag-real">Live from Swiggy</span></div>
+    ${saved.length ? `<ul class="mt-2 space-y-1 text-sm text-veg font-semibold">${saved.join("")}</ul><div class="text-[11px] text-muted mt-1">Already in the total above, and shared fairly in the bill below.</div>` : ""}
+    ${coupons}${codeBox}
+  </div>`;
+}
+async function applyCoupon(code) {
+  code = String(code || "").trim();
+  if (!code) return $("coupon-code")?.focus();
+  G.busy = "coupon"; renderView(true);
+  try {
+    G.group = await api(`/api/groups/${GID}/coupon`, { method: "POST", body: { code }, token: G.me.token });
+    G.couponDraft = "";
+    toast(`Coupon applied in your Swiggy cart: −${inr(G.group.cart.savings.coupon.amount)}`);
+  } catch (e) {
+    toast(e.message, "err");
+    G.group = await api(`/api/groups/${GID}`, { token: G.me.token }).catch(() => G.group);
+  }
+  G.busy = null; renderAll(true);
+}
+async function refreshCoupons() {
+  try { G.group = await api(`/api/groups/${GID}/coupons/refresh`, { method: "POST", body: {}, token: G.me.token }); renderAll(true); toast(G.group.cart.coupons.list.length ? "Coupons updated" : "Still no Swiggy coupons for this restaurant"); }
+  catch (e) { toast(e.message, "err"); }
+}
+window.applyCoupon = applyCoupon; window.refreshCoupons = refreshCoupons;
 
 function myPayAction(b) {
   const r = b.rows.find((x) => x.memberId === G.me?.memberId);
   if (!r || r.isHost) return "";
+  if (!r.owes) return `<div class="mt-4 rounded-2xl bg-[#E8F6F0] text-[#0B6B4F] p-4 text-sm font-semibold">🎉 ${esc(hostName())} covered your whole ${inr(r.share)} share. You pay nothing.</div>`;
   return `<div class="mt-4 rounded-2xl border border-line p-4 flex items-center gap-3">
-    <div class="flex-1"><div class="text-xs text-muted">Your share</div><div class="font-extrabold text-xl">${inr(r.share)}</div><div class="text-xs text-muted">to ${esc(hostName())} · ${inr(r.food)} food + ${inr(r.extras)} shared</div></div>
+    <div class="flex-1"><div class="text-xs text-muted">You pay</div><div class="font-extrabold text-xl">${inr(r.owes)}</div><div class="text-xs text-muted">to ${esc(hostName())} · ${r.covered ? `${inr(r.share)} share − ${inr(r.covered)} covered` : `${inr(r.food)} food + ${inr(r.extras)} shared`}</div></div>
     ${r.paid ? `<button class="btn-secondary !py-2.5 text-sm" onclick="setStatus({paid:false})">✓ Paid · undo</button>` : `<button class="btn-primary !py-2.5 text-sm" onclick="setStatus({paid:true})">Mark as paid (demo)</button>`}
   </div>`;
 }
 function hostPayActions(b) {
-  const pending = b.rows.filter((r) => !r.isHost && !r.paid);
+  const pending = b.rows.filter((r) => !r.isHost && r.owes && !r.paid);
   if (!pending.length) return "";
   return `<div class="mt-3"><div class="text-[11px] font-bold text-muted uppercase tracking-wider">Got paid outside the app?</div>
     <div class="flex flex-wrap gap-2 mt-2">${pending.map((r) => `<button class="chip !py-1.5 !text-[13px]" onclick="setStatus({paid:true},'${esc(r.memberId)}')">Mark ${esc(r.name)} paid</button>`).join("")}</div></div>`;
@@ -596,6 +725,10 @@ function creditsCard() {
     <div class="p-5 md:p-6">
       ${eligible.length ? `<ul class="space-y-2">${eligible.map((r) => { const m = g.members.find((x) => x.id === r.memberId); return `<li class="flex items-center gap-3">${avatar(m, 28)}<span class="text-sm font-semibold flex-1">${esc(r.name)}${r.bonus ? ` <span class="tag tag-sim ml-1">First Squad order +${inr(r.bonus)}</span>` : ""}</span><span class="text-sm font-extrabold">${inr(r.total)}</span><span class="tag ${credited ? "tag-real" : ""}">${credited ? "Credited" : "Pending"}</span></li>`; }).join("")}</ul>`
         : `<p class="text-sm text-muted">Credits appear here once the Swiggy cart is updated. Everyone with food in the order is eligible.</p>`}
+      ${isHost() && g.totals.newUsers ? `<div class="mt-4 rounded-xl bg-[#E8F6F0] text-[#0B6B4F] text-sm p-3">🌱 This group brought <b>${g.totals.newUsers} new ${g.totals.newUsers === 1 ? "customer" : "customers"}</b> to Swiggy: ${esc(g.members.filter((m) => m.newUser).map((m) => m.name).join(", "))}.</div>` : ""}
+      ${G.me && !isHost() ? `<div class="mt-4 rounded-2xl border border-dashed border-brand/60 p-4 flex flex-col sm:flex-row sm:items-center gap-3">
+        <div class="flex-1"><div class="font-bold">Your turn to host?</div><div class="text-sm text-muted">Start your own group order${mine ? `. Your ${inr(mine.total)} in credits would apply to it (illustrative)` : ""}.</div></div>
+        <a class="btn-primary text-center !py-2.5 text-sm" href="/?name=${encodeURIComponent(meM()?.name || "")}">Host your own group →</a></div>` : ""}
       ${isHost() && g.cart ? `<button class="btn-secondary w-full mt-4 text-sm" onclick="markCompleted(${!g.completed})">${g.completed ? "Undo: order not completed (demo)" : "Simulate: order placed & delivered (demo)"}</button>` : ""}
       <p class="text-[11px] text-muted mt-3">Prototype assumption: reward values and eligibility are illustrative, not an official Swiggy offer. Credits would apply to a future eligible order.</p>
     </div>
@@ -614,9 +747,12 @@ window.markCompleted = markCompleted;
 function shareText() {
   const g = G.group, url = location.origin + location.pathname;
   const c = g.closesAt ? ` before ${new Date(g.closesAt).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}` : "";
-  return g.mode === "treat"
+  const pk = g.pickup?.point ? ` Pickup at ${g.pickup.point}.` : "";
+  return (g.mode === "treat"
     ? `🎉 ${g.name}! ${hostName()} is treating us at ${g.restaurant.name}. Pick what you want${g.cap ? ` (up to ₹${g.cap})` : ""}${c}: ${url}`
-    : `🧾 ${g.name}: ordering from ${g.restaurant.name}. Add your food${c}, you pay your fair share: ${url}`;
+    : g.mode === "chipin"
+      ? `🤝 ${g.name}: ordering from ${g.restaurant.name}. ${hostName()} covers ₹${g.cap} each, you pay only above that. Add your food${c}: ${url}`
+      : `🧾 ${g.name}: ordering from ${g.restaurant.name}. Add your food${c}, you pay your fair share: ${url}`) + pk;
 }
 function shareSheet() {
   const text = shareText();
@@ -643,7 +779,8 @@ function renderMobileBar() {
   const share = G.group.bill?.rows.find((r) => r.memberId === G.me.memberId);
   const right = G.view === "menu" ? `<button class="font-extrabold" onclick="setView('checkout')">Review & pay ›</button>` : `<button class="font-extrabold" onclick="setView('menu')">‹ Menu</button>`;
   const treatBill = G.group.mode === "treat" && G.group.bill;
-  const title = share && isSplit() ? `Your share ${inr(share.share)}`
+  const title = share && G.group.mode === "chipin" ? (isHost() ? `You pay ${inr(G.group.bill.hostPays)} after chip-ins` : share.owes ? `You pay ${inr(share.owes)}` : `Covered by ${hostName()} 🎉`)
+    : share && isSplit() ? `Your share ${inr(share.share)}`
     : treatBill && isHost() ? `You pay ${inr(treatBill.toPay)} for everyone`
     : treatBill && n ? `${hostName()}'s treat 🎉 You pay ₹0`
     : n ?`${n} item${n === 1 ? "" : "s"} · ${inr(linesTotal(G.lines))}` : "Your order is empty";

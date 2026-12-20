@@ -140,23 +140,30 @@ const subtotal = (lines) => lines.reduce((s, l) => s + l.lineTotal, 0);
 // Squad Credits are an illustrative prototype assumption, not an official Swiggy offer.
 export const CREDITS = { perMember: 30, firstOrderBonus: 50 };
 
-const normMode = (m) => (m === "treat" ? "treat" : "split"); // older saved groups used "hangout"
+// Three ways to pay: treat (host pays all), chipin (host covers up to ₹cap of each friend's share,
+// friends pay the rest), split (everyone pays their own share).
+const MODES = ["treat", "chipin", "split"];
+const normMode = (m) => (MODES.includes(m) ? m : "split"); // older saved groups used "hangout"
 for (const g of groups.values()) {
   g.mode = normMode(g.mode);
-  if (g.mode === "treat") g.style = g.cap ? "cap" : "open"; else { g.style = null; g.cap = null; }
+  if (g.mode === "treat") g.style = g.cap ? "cap" : "open"; else if (g.mode === "split") { g.style = null; g.cap = null; }
+  g.pickup = g.pickup || { point: null, collectorId: null };
   g.name = g.name || `${g.members.find((m) => m.isHost)?.name || "Host"}'s ${g.mode === "treat" ? "Treat" : "Group Order"}`;
   for (const m of g.members) { m.paid = !!m.paid; m.newUser = !!m.newUser; m.rsvp = m.rsvp === "out" ? "out" : "in"; }
 }
 
 function applyMode(g, mode, cap) {
-  g.mode = normMode(mode);
+  const next = normMode(mode);
   const capN = Math.round(Number(cap) || 0);
-  if (g.mode === "treat" && capN && capN < 50) throw httpError(400, "Set a per-person limit of at least ₹50, or leave it empty.");
-  g.cap = g.mode === "treat" && capN ? capN : null;
-  g.style = g.mode === "treat" ? (g.cap ? "cap" : "open") : null;
+  if (next === "treat" && capN && capN < 50) throw httpError(400, "Set a per-person limit of at least ₹50, or leave it empty.");
+  if (next === "chipin" && !(capN >= 50)) throw httpError(400, "Chip-in needs an amount you'll cover per person (at least ₹50).");
+  g.mode = next;
+  g.cap = next === "split" ? null : capN || null;
+  // style "cap" = a hard per-person limit (treat only); chip-in never blocks anyone, they just pay the extra.
+  g.style = next === "treat" ? (g.cap ? "cap" : "open") : next === "chipin" ? "chipin" : null;
 }
 
-export function createGroup({ name, hostName, mode, cap, occasion, closesAt, restaurant, addressId, addressLine }) {
+export function createGroup({ name, hostName, mode, cap, occasion, closesAt, pickup, restaurant, addressId, addressLine }) {
   if (!restaurant?.id) throw httpError(400, "Pick a restaurant first.");
   if (!addressId) throw httpError(400, "Choose a delivery address.");
   const hn = String(hostName || "").trim().slice(0, 30);
@@ -168,9 +175,10 @@ export function createGroup({ name, hostName, mode, cap, occasion, closesAt, res
     id: shortId(), createdAt: Date.now(), hostToken: host.token, name: "", mode: "split", style: null, cap: null,
     occasion: occasion || null, closesAt: close ? close.toISOString() : null, locked: false, completed: false,
     restaurant, addressId, addressLine: addressLine || null, members: [host], cart: null,
+    pickup: { point: String(pickup || "").trim().slice(0, 60) || null, collectorId: null },
   };
   applyMode(g, mode, cap);
-  g.name = String(name || "").trim().slice(0, 50) || `${hn}'s ${g.mode === "treat" ? (occasion ? `${occasion} Treat` : "Treat") : "Group Order"}`;
+  g.name = String(name || "").trim().slice(0, 50) || `${hn}'s ${g.mode === "split" ? "Group Order" : occasion ? `${occasion} Treat` : "Treat"}`;
   groups.set(g.id, g);
   save();
   return { group: g, member: host };
@@ -230,7 +238,7 @@ export function setMemberStatus(id, memberId, tok, { done, diet, paid }) {
   if (done !== undefined) m.done = !!done;
   if (diet !== undefined) m.diet = diet === "veg" ? "veg" : diet === "non-veg" ? "non-veg" : null;
   if (paid !== undefined) {
-    if (g.mode !== "split" || !g.cart) throw httpError(409, "Payments are tracked once the split bill is ready.");
+    if (g.mode === "treat" || !g.cart) throw httpError(409, "Payments are tracked once a split or chip-in bill is ready.");
     m.paid = !!paid; // demo only: no money moves
   }
   save();
@@ -242,6 +250,7 @@ export function removeMember(id, tok, memberId) {
   requireHost(g, tok, "remove people");
   const before = g.members.length;
   g.members = g.members.filter((m) => m.isHost || m.id !== memberId);
+  if (g.pickup?.collectorId === memberId) g.pickup.collectorId = null;
   if (g.members.length !== before) invalidate(g);
   save();
   return g;
@@ -261,6 +270,29 @@ export function setMode(id, tok, { mode, cap }) {
   requireHost(g, tok, "change how the bill is paid");
   applyMode(g, mode, cap);
   for (const m of g.members) m.paid = false; // the cart and prices stay the same; only who pays changes
+  save();
+  return g;
+}
+
+// Gate pickup: delivery partners can't enter the halls, so one person collects at one point.
+// The host sets the point and can pick anyone; a member can volunteer (or step back) themselves.
+// This is shared with the group only; it is not sent to Swiggy.
+export function setPickup(id, tok, { point, collectorId }) {
+  const g = getGroup(id);
+  const host = isHost(g, tok);
+  const me = g.members.find((m) => m.token === tok);
+  if (!me) throw httpError(403, "Join the group first.");
+  if (point !== undefined) {
+    if (!host) throw httpError(403, "Only the host can set the pickup point.");
+    g.pickup.point = String(point || "").trim().slice(0, 60) || null;
+  }
+  if (collectorId !== undefined) {
+    const target = collectorId ? g.members.find((m) => m.id === collectorId) : null;
+    if (collectorId && !target) throw httpError(404, "Member not found.");
+    if (!host && collectorId && collectorId !== me.id) throw httpError(403, "You can only volunteer yourself.");
+    if (!host && !collectorId && g.pickup.collectorId !== me.id) throw httpError(403, "Only the host can change who collects.");
+    g.pickup.collectorId = target ? target.id : null;
+  }
   save();
   return g;
 }
@@ -303,20 +335,101 @@ export async function buildCart(id, tok) {
   const upd = await callTool("food", "update_food_cart", { restaurantId: g.restaurant.id, restaurantName: g.restaurant.name, addressId: g.addressId, cartItems });
   let view = null;
   try { view = await callTool("food", "get_food_cart", { addressId: g.addressId, restaurantName: g.restaurant.name }); } catch { /* use update response */ }
-  const d = view?.data || upd?.data || view || upd || {};
+  readCart(g, view?.data || upd?.data || view || upd || {}, upd?.statusMessage, lines);
+  g.cart.coupons = await fetchCoupons(g);
+  g.completed = false;
+  for (const m of g.members) m.paid = false;
+  save();
+  return g;
+}
+
+// Turn Swiggy's cart response into g.cart: lines, pricing, offers, and anything Swiggy didn't add.
+function readCart(g, d, statusMessage, lines = orderLines(g)) {
   const items = (d.items || []).map((i) => {
     const choices = (i.variants || i.variantsV2 || []).map((v) => ({ groupId: String(v.group_id ?? v.groupId), id: String(v.variation_id ?? v.variationId), name: v.name }));
     return { key: lineKey({ id: String(i.menu_item_id), choices }), id: String(i.menu_item_id), name: i.name, qty: Number(i.quantity) || 0, total: Number(i.final_price ?? i.subtotal ?? i.total) || 0, subtotal: Number(i.subtotal) || null, label: choices.map((c) => c.name).filter(Boolean).join(", "), imageUrl: i.imageUrl || null, isVeg: String(i.is_veg) === "1" };
   });
   const pricing = d.pricing || null;
-  if (!pricing || !items.length) throw httpError(502, upd?.statusMessage || "Swiggy didn't return a cart. Please try again.");
+  if (!pricing || !items.length) throw httpError(502, statusMessage || "Swiggy didn't return a cart. Please try again.");
   // Show each line at its pre-discount cart price so lines add up to Swiggy's item total; discounts are shown once.
   for (const i of items) i.listTotal = Number(i.subtotal) || i.total;
   if (Math.abs(items.reduce((s, i) => s + i.listTotal, 0) - Number(pricing.item_total || 0)) > 1) for (const i of items) i.listTotal = i.total;
   const missing = lines.filter((l) => !matchCart(items, l)).map((l) => l.name + (l.label ? ` (${l.label})` : ""));
-  g.cart = { at: Date.now(), items, pricing, offers: d.offers || null, missing };
-  g.completed = false;
+  const offers = d.offers || {};
+  // Real savings Swiggy already gives this cart. A coupon only counts once coupon_discount > 0;
+  // with 0 it is just Swiggy's suggestion, not applied (per Swiggy MCP's own note).
+  const couponDiscount = Number(offers.coupon_discount) || 0;
+  // Swiggy spreads a coupon across the line prices, so take the coupon out to get the restaurant's own deals.
+  const lineCuts = items.reduce((s, i) => s + (Number(i.subtotal) || i.total) - i.total, 0);
+  const itemDeals = Math.max(0, Math.round(lineCuts - couponDiscount));
+  const savings = {
+    coupon: couponDiscount > 0 ? { code: offers.coupon_applied || null, amount: Math.round(couponDiscount) } : null,
+    itemDeals, // sum of pre-discount line prices minus what Swiggy charges for them
+    freeDelivery: !!offers.free_delivery_applied,
+  };
+  g.cart = { at: Date.now(), items, pricing, offers, missing, savings, coupons: g.cart?.coupons || null };
+}
+
+// Live Swiggy coupons for this restaurant and cart. Best effort: a failure just means none to show.
+// Swiggy MCP returns cash-on-delivery-valid coupons only ("filter_applied": "COD only").
+async function fetchCoupons(g) {
+  try {
+    const r = await callTool("food", "fetch_food_coupons", { restaurantId: g.restaurant.id, addressId: g.addressId });
+    const d = r?.data || r || {};
+    const list = [];
+    for (const sec of d.coupon_sections || d.sections || []) {
+      for (const c of sec.coupons || sec.offers || sec.items || []) {
+        // Live shape: { id, applicable, title: "FLAT100", subtitle: "Save ₹99 on this order!" }; the code is the title.
+        const code = c.code || c.couponCode || c.coupon_code || (/^[A-Z0-9_-]{3,30}$/.test(String(c.title || "").trim()) ? String(c.title).trim() : null);
+        if (!code) continue;
+        const ok = c.applicable ?? c.is_applicable ?? c.isApplicable ?? c.valid ?? null;
+        const text = String(c.subtitle || c.sub_title || c.description || "");
+        const saveMatch = text.match(/₹\s?([\d,]+)/);
+        list.push({
+          code: String(code),
+          title: String(text || (c.title !== code ? c.title : "") || "").slice(0, 120),
+          detail: String(c.description && c.subtitle ? c.description : "").slice(0, 160),
+          discount: Math.round(Number(c.discount_amount ?? c.discountAmount ?? c.discount ?? (saveMatch ? saveMatch[1].replace(/,/g, "") : 0))) || null,
+          applicable: ok === null ? null : !!ok,
+          message: String(c.message || c.applicability_message || c.reason || c.unapplicable_reason || "").slice(0, 160),
+          section: String(sec.title || sec.name || sec.header || "").slice(0, 60),
+        });
+      }
+    }
+    return { at: Date.now(), list, total: d.summary?.total_coupons ?? list.length, filter: d.summary?.filter_applied || null };
+  } catch (e) {
+    return { at: Date.now(), list: [], total: 0, error: "Couldn't load coupons from Swiggy." };
+  }
+}
+
+// Apply a coupon to the host's real Swiggy cart, then re-read the cart so the bill uses Swiggy's new total.
+export async function applyCoupon(id, tok, code) {
+  const g = getGroup(id);
+  requireHost(g, tok, "apply a coupon");
+  if (!g.cart) throw httpError(409, "Update the Swiggy cart first.");
+  const couponCode = String(code || "").trim().toUpperCase().slice(0, 30);
+  if (!/^[A-Z0-9_-]{2,30}$/.test(couponCode)) throw httpError(400, "Enter a valid coupon code.");
+  let res;
+  try { res = await callTool("food", "apply_food_coupon", { couponCode, addressId: g.addressId }); }
+  catch (e) { throw httpError(400, `Swiggy didn't accept ${couponCode}: ${e.message}`); }
+  let view = null;
+  try { view = await callTool("food", "get_food_cart", { addressId: g.addressId, restaurantName: g.restaurant.name }); } catch { /* fall back to apply response */ }
+  readCart(g, view?.data || res?.data || view || res || {}, res?.statusMessage);
   for (const m of g.members) m.paid = false;
+  g.completed = false;
+  save();
+  if (!g.cart.savings.coupon) {
+    const why = res?.statusMessage || res?.message || res?.data?.message || "";
+    throw httpError(400, `Swiggy didn't apply ${couponCode}${why && !/success/i.test(why) ? `: ${why}` : ". The cart doesn't qualify for it."}`);
+  }
+  return g;
+}
+
+export async function refreshCoupons(id, tok) {
+  const g = getGroup(id);
+  requireHost(g, tok, "check coupons");
+  if (!g.cart) throw httpError(409, "Update the Swiggy cart first.");
+  g.cart.coupons = await fetchCoupons(g);
   save();
   return g;
 }
@@ -345,11 +458,22 @@ function bill(g) {
   const hostRow = rows.find((r) => r.isHost) || rows[0];
   if (hostRow) hostRow.share += toPay - rows.reduce((s, r) => s + r.share, 0);
   for (const r of rows) { r.food = Math.round(r.food); r.extras = r.share - r.food; } // keep food + extras = share exactly
+  // What each friend pays back to the host, by mode. The host pays Swiggy and keeps the rest.
+  for (const r of rows) {
+    if (r.isHost) continue;
+    r.covered = g.mode === "treat" ? r.share : g.mode === "chipin" ? Math.min(g.cap || 0, r.share) : 0;
+    r.owes = r.share - r.covered;
+    if (!r.owes) r.paid = true;
+  }
+  if (hostRow) { hostRow.covered = 0; hostRow.owes = 0; }
+  const others = rows.filter((r) => !r.isHost);
+  const hostPays = toPay - others.reduce((s, r) => s + r.owes, 0); // host's net cost after friends pay back
   const discount = Math.round(Number(pricing.item_total || 0) + Number(pricing.delivery_charge || 0) + Number(pricing.taxes_and_charges || 0) - Number(pricing.to_pay || 0));
   // The host pays Swiggy; friends owe the host their shares (demo status only).
-  const owed = rows.filter((r) => !r.isHost).reduce((s, r) => s + r.share, 0);
-  const collected = rows.filter((r) => !r.isHost && r.paid).reduce((s, r) => s + r.share, 0);
-  return { toPay, food: Math.round(food), extras: Math.round(extras), discount: Math.max(0, discount), rows, owed, collected, pending: owed - collected };
+  const owed = others.reduce((s, r) => s + r.owes, 0);
+  const collected = others.filter((r) => r.paid).reduce((s, r) => s + r.owes, 0);
+  const covered = others.reduce((s, r) => s + r.covered, 0);
+  return { toPay, food: Math.round(food), extras: Math.round(extras), discount: Math.max(0, discount), rows, owed, collected, pending: owed - collected, covered, hostPays };
 }
 
 // What anyone in the group may see (no tokens).
@@ -367,11 +491,12 @@ export function publicView(g, tok) {
     rows: active.filter((m) => m.isHost || m.lines.length).map((m) => ({ memberId: m.id, name: m.name, isHost: m.isHost, base: CREDITS.perMember, bonus: m.newUser ? CREDITS.firstOrderBonus : 0, total: CREDITS.perMember + (m.newUser ? CREDITS.firstOrderBonus : 0) })),
   } : null;
   return {
-    id: g.id, name: g.name, mode: g.mode, style: g.style, cap: g.cap, occasion: g.occasion, closesAt: g.closesAt, locked: g.locked, completed: !!g.completed,
+    id: g.id, name: g.name, mode: g.mode, style: g.style, cap: g.cap, occasion: g.occasion, closesAt: g.closesAt, locked: g.locked, completed: !!g.completed, pickup: g.pickup,
     restaurant: g.restaurant, addressLine: g.addressLine, members,
     totals: {
       joined: active.length, added: active.filter((m) => m.lines.length).length, done: active.filter((m) => m.done).length,
       items: active.reduce((s, m) => s + m.items, 0), menu: active.reduce((s, m) => s + m.subtotal, 0),
+      newUsers: active.filter((m) => m.newUser).length, // guests new to Swiggy: the acquisition the group brings in
     },
     cart: g.cart, bill: b, credits, isHost: isHost(g, tok), now: Date.now(),
   };

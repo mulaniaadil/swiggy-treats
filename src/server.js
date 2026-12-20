@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import express from "express";
 import QRCode from "qrcode";
 import { startLogin, finishLogin, isLoggedIn, logout, callTool } from "./swiggy.js";
-import { searchRestaurants, getMenu, getOptions, createGroup, getGroup, joinGroup, setMemberLines, setMemberStatus, removeMember, setLocked, setMode, setCompleted, buildCart, publicView, CREDITS } from "./groups.js";
+import { searchRestaurants, getMenu, getOptions, createGroup, getGroup, joinGroup, setMemberLines, setMemberStatus, removeMember, setLocked, setMode, setPickup, setCompleted, buildCart, applyCoupon, refreshCoupons, publicView, CREDITS } from "./groups.js";
 import { logs, logsSince } from "./log.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -86,9 +86,12 @@ app.post("/api/groups/:id/members/:mid/status", wrap(async (req) => publicView(s
 
 // ---------- host only ----------
 app.post("/api/groups/:id/mode", wrap(async (req) => publicView(setMode(req.params.id, tok(req), req.body || {}), tok(req))));
+app.post("/api/groups/:id/pickup", wrap(async (req) => publicView(setPickup(req.params.id, tok(req), req.body || {}), tok(req))));
 app.post("/api/groups/:id/complete", wrap(async (req) => publicView(setCompleted(req.params.id, tok(req), req.body?.completed), tok(req))));
 app.delete("/api/groups/:id/members/:mid", wrap(async (req) => publicView(removeMember(req.params.id, tok(req), req.params.mid), tok(req))));
 app.post("/api/groups/:id/lock", wrap(async (req) => publicView(setLocked(req.params.id, tok(req), req.body?.locked), tok(req))));
+app.post("/api/groups/:id/coupon", wrap(async (req) => publicView(await applyCoupon(req.params.id, tok(req), req.body?.code), tok(req))));
+app.post("/api/groups/:id/coupons/refresh", wrap(async (req) => publicView(await refreshCoupons(req.params.id, tok(req)), tok(req))));
 app.post("/api/groups/:id/cart", wrap(async (req) => publicView(await buildCart(req.params.id, tok(req)), tok(req))));
 
 // QR code for a group's own invite link (SVG). Only encodes this server's /g/<id> links.

@@ -35,10 +35,14 @@
 
       <div class="card mt-8 p-5 md:p-7">
         <div class="text-xs font-bold text-muted uppercase tracking-wider">How are you paying?</div>
-        <div class="grid md:grid-cols-2 gap-3 mt-3">
+        <div class="grid md:grid-cols-3 gap-3 mt-3">
           <button class="mode-card" data-mode="treat">
             <div class="flex items-center gap-3"><div class="text-3xl">🎉</div><div><div class="font-extrabold text-lg">Treat</div><div class="text-sm text-muted">I'm paying for everyone</div></div></div>
             <div class="text-sm text-muted mt-3">Placement, birthday, results. Everyone picks what they want; you pay one bill.</div>
+          </button>
+          <button class="mode-card" data-mode="chipin">
+            <div class="flex items-center gap-3"><div class="text-3xl">🤝</div><div><div class="font-extrabold text-lg">Chip-in</div><div class="text-sm text-muted">I cover up to ₹X each</div></div></div>
+            <div class="text-sm text-muted mt-3">You treat everyone to a set amount. Anyone who orders more pays only the extra.</div>
           </button>
           <button class="mode-card" data-mode="split">
             <div class="flex items-center gap-3"><div class="text-3xl">🧾</div><div><div class="font-extrabold text-lg">Split</div><div class="text-sm text-muted">Everyone pays their share</div></div></div>
@@ -52,8 +56,8 @@
         </div>
 
         <div id="treat-opts" class="hidden mt-5 fade-in">
-          <label class="flex flex-wrap items-center gap-2 text-sm font-semibold">Limit per person <span class="font-normal text-muted">(optional)</span>: ₹<input id="cap" type="number" min="50" step="10" placeholder="No limit" class="w-28 border border-line rounded-lg px-3 py-2 font-bold" /></label>
-          <div class="text-xs text-muted mt-1">Leave empty to let everyone order freely. With a limit, nobody can add more than that.</div>
+          <label class="flex flex-wrap items-center gap-2 text-sm font-semibold"><span id="cap-label">Limit per person <span class="font-normal text-muted">(optional)</span>:</span> ₹<input id="cap" type="number" min="50" step="10" placeholder="No limit" class="w-28 border border-line rounded-lg px-3 py-2 font-bold" /></label>
+          <div class="text-xs text-muted mt-1" id="cap-help">Leave empty to let everyone order freely. With a limit, nobody can add more than that.</div>
         </div>
 
         <div class="grid md:grid-cols-2 gap-3 mt-6">
@@ -61,6 +65,7 @@
           <label class="field"><span>Group name</span><input id="group-name" type="text" maxlength="50" placeholder="e.g. Aadil's Placement Treat" /></label>
           <label class="field"><span>Deliver to</span><select id="address"><option value="">Connect Swiggy first</option></select></label>
           <label class="field"><span>Orders close at <span class="font-normal">(optional)</span></span><input id="closes" type="time" /></label>
+          <label class="field md:col-span-2"><span>Pickup point <span class="font-normal">(optional)</span></span><input id="pickup" type="text" maxlength="60" placeholder="Where one of you meets the delivery partner, e.g. LBS Hall main gate" /></label>
         </div>
         <div class="flex items-center gap-3 mt-6">
           <div class="text-xs text-muted hidden md:block">Real menus and prices from Swiggy. Nothing is ordered until you pay in the Swiggy app.</div>

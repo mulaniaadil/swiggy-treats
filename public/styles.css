@@ -108,3 +108,15 @@ details[open] .chev { transform: rotate(90deg); } .chev { transition: transform 
 .no-scrollbar::-webkit-scrollbar { display: none; } .no-scrollbar { scrollbar-width: none; }
 .credits-top { background: linear-gradient(135deg, #FC8019 0%, #FF9A3D 100%); }
 .wallet { background: #fff; border-radius: 16px; padding: 12px 16px; min-width: 150px; box-shadow: 0 6px 20px rgba(28,31,38,.15); }
+
+/* ---------- v4: chip-in, group picks ---------- */
+.badge-chip { background: #EEF0FB; color: #3B44B5; }
+.seg-3 { display: grid; grid-template-columns: repeat(3, 1fr); } .seg-3 button { padding: 8px 6px; font-size: 13px; }
+.pick { width: 168px; flex-shrink: 0; border: 1px solid #E9E9EB; border-radius: 16px; overflow: hidden; background: #fff; }
+.pick img, .pick .ph { width: 100%; height: 84px; object-fit: cover; display: block; background: #F4F5F7; }
+.same-btn { font-size: 12px; font-weight: 800; color: #1BA672; border: 1px solid #D5D7DD; border-radius: 8px; padding: 4px 9px; background: #fff; }
+.same-btn:hover { background: #F2FBF7; }
+.coupon { display: flex; align-items: center; gap: 10px; border: 1px dashed #F5A25D; background: #FFF9F3; border-radius: 12px; padding: 10px 12px; }
+.coupon.off { border-color: #D5D7DD; background: #FAFAFB; opacity: .8; }
+.coupon .code { font-size: 12px; font-weight: 800; letter-spacing: .04em; color: #C25A06; background: #fff; border: 1px solid #F5C9A3; border-radius: 6px; padding: 2px 7px; }
+#coupon-code::placeholder { text-transform: none; }
