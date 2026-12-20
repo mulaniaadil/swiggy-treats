@@ -283,6 +283,31 @@ function changeQty(k, d) {
   queueSave();
 }
 function removeMine(k) { G.lines = G.lines.filter((l) => keyOf(l) !== k); queueSave(); }
+function shareDish(encodedKey) {
+  if (G.group.mode !== "split") return;
+  const key = decodeURIComponent(encodedKey);
+  const line = G.lines.find((l) => keyOf(l) === key);
+  if (!line) return;
+  const others = G.group.members.filter((m) => m.rsvp !== "out" && m.id !== G.me.memberId);
+  if (!others.length) return toast("Invite someone to the group before sharing a dish", "err");
+  const selected = new Set(line.sharedWith || [G.me.memberId]);
+  sheet(`<div class="flex items-start gap-3"><div class="flex-1"><div class="font-extrabold text-xl">Share this dish</div><p class="text-sm text-muted mt-1">Choose who is sharing the full item. Make sure they agree before saving. The bill divides its price equally.</p></div><button class="btn-ghost" onclick="closeSheet()" aria-label="Close">✕</button></div>
+    <div class="mt-4 rounded-xl bg-[#F7F7F9] p-3"><div class="font-semibold">${esc(line.name)}${line.label ? ` · ${esc(line.label)}` : ""}</div><div class="text-sm text-muted">${line.qty} × ${inr(line.price)} · ${inr(line.qty * line.price)} total</div></div>
+    <div class="mt-3 space-y-1"><label class="flex items-center gap-3 rounded-xl px-3 py-2.5 bg-brand-50"><input type="checkbox" checked disabled><span class="text-sm font-semibold">${esc(meM()?.name || "You")} <span class="text-muted font-normal">(adding this dish)</span></span></label>
+    ${others.map((m) => `<label class="flex items-center gap-3 rounded-xl px-3 py-2.5 hover:bg-[#F7F7F9]"><input type="checkbox" data-share-member value="${esc(m.id)}" ${selected.has(m.id) ? "checked" : ""}><span class="text-sm font-semibold">${esc(m.name)}</span></label>`).join("")}</div>
+    <div class="grid grid-cols-2 gap-2 mt-4"><button class="btn-secondary" onclick="closeSheet()">Cancel</button><button class="btn-primary" onclick="saveDishShare('${encodeURIComponent(key)}')">Save sharing</button></div>`);
+}
+function saveDishShare(encodedKey) {
+  const key = decodeURIComponent(encodedKey);
+  const line = G.lines.find((l) => keyOf(l) === key);
+  if (!line) return closeSheet();
+  const selected = [...document.querySelectorAll("[data-share-member]:checked")].map((el) => el.value);
+  line.sharedWith = [...new Set([G.me.memberId, ...selected])];
+  closeSheet();
+  queueSave();
+  toast(line.sharedWith.length > 1 ? `Split across ${line.sharedWith.length} people` : "Dish assigned to you");
+}
+window.shareDish = shareDish; window.saveDishShare = saveDishShare;
 window.changeQty = changeQty; window.removeMine = removeMine;
 
 function queueSave() {
@@ -293,7 +318,7 @@ function queueSave() {
 }
 async function save() {
   G.dirty = false; G.saving = true;
-  const lines = G.lines.map((l) => ({ id: l.id, qty: l.qty, choices: (l.choices || []).map((c) => ({ groupId: c.groupId, id: c.id })) }));
+  const lines = G.lines.map((l) => ({ id: l.id, qty: l.qty, choices: (l.choices || []).map((c) => ({ groupId: c.groupId, id: c.id })), sharedWith: l.sharedWith || [G.me.memberId] }));
   try {
     G.group = await api(`/api/groups/${GID}/members/${G.me.memberId}/lines`, { method: "PUT", body: { lines }, token: G.me.token });
   } catch (e) {
@@ -417,6 +442,7 @@ function myOrderCard() {
   const rows = G.lines.length ? G.lines.map((l) => `<li class="flex items-center gap-2 py-2.5">${dot(l.isVeg)}<div class="flex-1 min-w-0"><div class="text-sm font-semibold leading-tight">${esc(l.name)}</div>${l.label ? `<div class="text-xs text-muted">${esc(l.label)}</div>` : ""}</div>
       ${canPick() ? `<div class="qty"><button onclick="changeQty('${esc(keyOf(l))}',-1)" aria-label="Remove one">−</button><span>${l.qty}</span><button onclick="changeQty('${esc(keyOf(l))}',1)" aria-label="Add one">+</button></div>` : `<span class="text-sm font-bold">× ${l.qty}</span>`}
       <div class="w-14 text-right text-sm font-semibold">${inr(l.price * l.qty)}</div>
+      ${canPick() && G.group.mode === "split" ? `<button class="text-xs font-semibold ${l.sharedWith?.length > 1 ? "text-brand" : "text-muted"} px-1" onclick="shareDish('${encodeURIComponent(keyOf(l))}')">${l.sharedWith?.length > 1 ? `Shared · ${l.sharedWith.length}` : "Share"}</button>` : ""}
       ${canPick() ? `<button class="text-muted hover:text-nonveg px-0.5" onclick="removeMine('${esc(keyOf(l))}')" aria-label="Remove ${esc(l.name)}">✕</button>` : ""}</li>`).join("")
     : `<li class="py-6 text-center text-sm text-muted">Nothing yet. Tap <b class="text-[#1BA672]">ADD</b> on anything you like.</li>`;
   const done = me?.done;
@@ -444,7 +470,7 @@ function dashboardCard() {
         <div class="text-right"><div class="text-sm font-bold">${inr(m.subtotal)}</div>${status(m)}</div>
         ${isHost() && !m.isHost ? `<button class="text-muted hover:text-nonveg px-1" title="Remove ${esc(m.name)}" onclick="removeMember('${esc(m.id)}')">✕</button>` : ""}
       </div>
-      ${m.lines.length && m.id !== G.me?.memberId ? `<ul class="mt-2 ml-11 space-y-1">${m.lines.map((l, i) => `<li class="flex items-center gap-2 text-xs">${dot(l.isVeg)}<span class="flex-1">${l.qty} × ${esc(l.name)}${l.label ? ` <span class="text-muted">(${esc(l.label)})</span>` : ""}</span><span class="text-muted">${inr(l.lineTotal)}</span>${isHost() ? `<button class="text-muted hover:text-nonveg" title="Remove this item" onclick="removeLine('${esc(m.id)}',${i})">✕</button>` : ""}</li>`).join("")}</ul>` : ""}
+      ${m.lines.length && m.id !== G.me?.memberId ? `<ul class="mt-2 ml-11 space-y-1">${m.lines.map((l, i) => `<li class="flex items-center gap-2 text-xs">${dot(l.isVeg)}<span class="flex-1">${l.qty} × ${esc(l.name)}${l.label ? ` <span class="text-muted">(${esc(l.label)})</span>` : ""}${(l.sharedWith || []).length > 1 ? ` <span class="text-brand">· shared</span>` : ""}</span><span class="text-muted">${inr(l.lineTotal)}</span>${isHost() ? `<button class="text-muted hover:text-nonveg" title="Remove this item" onclick="removeLine('${esc(m.id)}',${i})">✕</button>` : ""}</li>`).join("")}</ul>` : ""}
     </li>`).join("");
   return `<div class="card p-5">
     <div class="flex items-center justify-between"><div class="font-extrabold text-lg">Group order</div>${c ? `<span class="countdown ${c.urgent ? "urgent" : ""}" data-countdown>${esc(c.text)}</span>` : `<span class="flex items-center gap-1.5 text-xs text-muted"><span class="dotlive"></span>Live</span>`}</div>
@@ -487,7 +513,7 @@ window.savePickupPoint = savePickupPoint; window.setCollector = setCollector;
 
 async function removeLine(memberId, idx) {
   const m = G.group.members.find((x) => x.id === memberId);
-  const lines = m.lines.filter((_, i) => i !== idx).map((l) => ({ id: l.id, qty: l.qty, choices: l.choices }));
+  const lines = m.lines.filter((_, i) => i !== idx).map((l) => ({ id: l.id, qty: l.qty, choices: l.choices, sharedWith: l.sharedWith }));
   try { G.group = await api(`/api/groups/${GID}/members/${memberId}/lines`, { method: "PUT", body: { lines }, token: G.me.token }); renderAll(true); toast(`Removed from ${m.name}'s order`); }
   catch (e) { toast(e.message, "err"); }
 }
@@ -509,27 +535,44 @@ function consolidated() {
   for (const m of G.group.members.filter((x) => x.rsvp !== "out")) for (const l of m.lines) {
     const k = keyOf(l);
     const row = map.get(k) || { ...l, qty: 0, who: [] };
-    row.qty += l.qty; row.who.push({ m, qty: l.qty });
+    row.qty += l.qty; row.who.push({ m, qty: l.qty, sharedWith: l.sharedWith || [m.id] });
     map.set(k, row);
   }
   return [...map.values()];
 }
 
+function estimatedFoodShares(g) {
+  const active = g.members.filter((m) => m.rsvp !== "out");
+  const activeIds = new Set(active.map((m) => m.id));
+  const food = new Map();
+  for (const owner of active) for (const l of owner.lines) {
+    const ids = [...new Set([...(Array.isArray(l.sharedWith) ? l.sharedWith : []), owner.id].filter((id) => activeIds.has(id)))];
+    const portion = (l.price * l.qty) / Math.max(1, ids.length);
+    for (const id of ids) food.set(id, (food.get(id) || 0) + portion);
+  }
+  const shares = new Map([...food].map(([id, amount]) => [id, Math.round(amount)]));
+  const total = [...shares.values()].reduce((sum, amount) => sum + amount, 0);
+  const host = active.find((m) => m.isHost && shares.has(m.id)) || active.find((m) => shares.has(m.id));
+  if (host) shares.set(host.id, shares.get(host.id) + Math.round(g.totals.menu) - total);
+  return shares;
+}
+
 function renderCheckout() {
   const g = G.group;
   const rows = consolidated();
-  const people = g.members.filter((m) => m.lines.length);
+  const estimates = estimatedFoodShares(g);
+  const people = g.members.filter((m) => m.lines.length || g.bill?.rows.some((r) => r.memberId === m.id) || estimates.has(m.id));
   const order = `<div class="card p-5 md:p-6">
     <div class="flex items-center justify-between gap-3"><div><div class="text-xs font-bold text-muted uppercase tracking-wider">Consolidated order</div><div class="font-extrabold text-xl mt-0.5">${esc(g.restaurant.name)}</div></div>
       <div class="text-right"><div class="font-extrabold text-xl">${inr(g.totals.menu)}</div><div class="text-xs text-muted">${g.totals.items} items · menu prices</div></div></div>
     ${rows.length ? `<ul class="divide-y divide-line mt-3">${rows.map((r) => `<li class="flex items-start gap-3 py-3">
         ${r.imageUrl ? `<img src="${esc(r.imageUrl)}" class="w-12 h-12 rounded-xl object-cover shrink-0" alt="" onerror="this.remove()">` : `<div class="w-12 h-12 rounded-xl bg-[#F4F5F7] shrink-0"></div>`}
         <div class="flex-1 min-w-0"><div class="flex items-center gap-2">${dot(r.isVeg)}<span class="font-semibold">${esc(r.name)}</span></div>${r.label ? `<div class="text-xs text-muted">${esc(r.label)}</div>` : ""}
-          <div class="flex flex-wrap gap-1.5 mt-1.5">${r.who.map(({ m, qty }) => `<span class="who" style="--c:${colorFor(m.id)}">${esc(m.name)} × ${qty}</span>`).join("")}</div></div>
+          <div class="flex flex-wrap gap-1.5 mt-1.5">${r.who.map(({ m, qty, sharedWith }) => `<span class="who" style="--c:${colorFor(m.id)}">${esc(m.name)} × ${qty}${sharedWith.length > 1 ? ` · shared with ${sharedWith.filter((id) => id !== m.id).map((id) => esc(G.group.members.find((x) => x.id === id)?.name || "member")).join(", ")}` : ""}</span>`).join("")}</div></div>
         <div class="text-right shrink-0"><div class="font-bold">× ${r.qty}</div><div class="text-sm text-muted">${inr(r.price * r.qty)}</div></div></li>`).join("")}</ul>`
       : `<div class="py-10 text-center text-sm text-muted">Nobody has added anything yet. <button class="link" onclick="setView('menu')">Open the menu</button></div>`}
     ${people.length ? `<div class="mt-4 pt-4 border-t border-line"><div class="text-xs font-bold text-muted uppercase tracking-wider">By person</div>
-      <div class="grid sm:grid-cols-2 gap-2 mt-2">${people.map((m) => `<div class="flex items-center gap-2 rounded-xl bg-[#F7F7F9] px-3 py-2">${avatar(m, 24)}<span class="text-sm font-semibold flex-1 truncate">${esc(m.name)}</span><span class="text-xs text-muted">${m.items} item${m.items === 1 ? "" : "s"}</span><span class="text-sm font-bold">${inr(m.subtotal)}</span></div>`).join("")}</div></div>` : ""}
+      <div class="grid sm:grid-cols-2 gap-2 mt-2">${people.map((m) => { const share = g.bill?.rows.find((r) => r.memberId === m.id); const sharedCount = g.members.reduce((n, owner) => n + owner.lines.filter((l) => owner.id !== m.id && (l.sharedWith || [owner.id]).includes(m.id)).length, 0); const activity = [m.items ? `${m.items} ordered` : "", sharedCount ? `${sharedCount} shared` : ""].filter(Boolean).join(" · "); const amount = share ? share.share : estimates.get(m.id); const title = share ? "Bill share" : "Estimated food share"; return `<div class="flex items-center gap-2 rounded-xl bg-[#F7F7F9] px-3 py-2">${avatar(m, 24)}<span class="text-sm font-semibold flex-1 truncate">${esc(m.name)}</span><span class="text-xs text-muted">${activity || "Shared item"}</span><span class="text-sm font-bold" title="${title}: ${inr(amount || 0)}">${inr(amount || 0)}</span></div>`; }).join("")}</div><p class="text-[11px] text-muted mt-2">${g.bill ? "Amounts show each person's final bill share, including shared dishes and allocated fees." : "Estimated from menu prices. Update the Swiggy cart for final prices, fees and discounts."}</p></div>` : ""}
   </div>`;
   // DOM order (order, bill, credits) is the phone order; on desktop the bill sits in its own right column.
   const credits = creditsCard();
@@ -609,8 +652,8 @@ function payCard() {
     const status = (r) => r.isHost ? `<span class="tag">Pays Swiggy</span>` : !r.owes ? `<span class="tag tag-real">Covered</span>` : r.paid ? `<span class="tag tag-real">Paid</span>` : `<span class="tag tag-sim">Pending</span>`;
     pay = `<div class="mt-4">
       <div class="flex items-center justify-between"><div class="font-bold">Who pays what</div><span class="tag tag-sim">Demo payments</span></div>
-      <div class="text-xs text-muted mt-1">${chip ? `Each share is the person's own food plus a fair part of delivery and taxes. ${esc(hostName())} covers the first ${inr(g.cap)} of every friend's share; friends pay only what's above it.` : `Each person pays Swiggy's price for their own food, plus a share of delivery, taxes and discounts (${inr(b.extras)}) in proportion to their food.`}</div>
-      <table class="w-full text-sm mt-3"><thead><tr class="text-[11px] text-muted text-left"><th class="font-semibold pb-1.5">Person</th>${chip ? `<th class="font-semibold pb-1.5 text-right">Share</th><th class="font-semibold pb-1.5 text-right">Covered</th>` : `<th class="font-semibold pb-1.5 text-right">Food</th><th class="font-semibold pb-1.5 text-right">+ Share</th>`}<th class="font-semibold pb-1.5 text-right">Pays</th><th></th></tr></thead>
+      <div class="text-xs text-muted mt-1">${chip ? `Each share is the person's own food plus a fair part of delivery and taxes. ${esc(hostName())} covers the first ${inr(g.cap)} of every friend's share; friends pay only what's above it.` : `Each person pays Swiggy's price for their own items and any shared dish portions, plus a share of delivery, taxes and discounts (${inr(b.extras)}) in proportion to their food.`}</div>
+      <table class="w-full text-sm mt-3"><thead><tr class="text-[11px] text-muted text-left"><th class="font-semibold pb-1.5">Person</th>${chip ? `<th class="font-semibold pb-1.5 text-right">Share</th><th class="font-semibold pb-1.5 text-right">Covered</th>` : `<th class="font-semibold pb-1.5 text-right">Food</th><th class="font-semibold pb-1.5 text-right">+ Share</th>`}<th class="font-semibold pb-1.5 text-right">${chip ? "Pays" : "Owes"}</th><th></th></tr></thead>
         <tbody>${b.rows.map((r) => `<tr class="border-t border-line ${r.memberId === G.me?.memberId ? "bg-brand-50/50" : ""}">
           <td class="py-2"><div class="flex items-center gap-2">${avatar(G.group.members.find((m) => m.id === r.memberId), 22)}<span class="font-semibold">${esc(r.name)}</span></div></td>
           ${chip ? `<td class="text-right">${inr(r.share)}</td><td class="text-right text-veg">${r.isHost ? "" : "−" + inr(r.covered)}</td>` : `<td class="text-right">${inr(r.food)}</td><td class="text-right text-muted">${inr(r.extras)}</td>`}

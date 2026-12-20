@@ -200,16 +200,29 @@ function unwrap(res) {
     const msg = sc?.error?.message || sc?.message || sc?.text || res.content?.[0]?.text || "Swiggy tool error";
     throw new Error(msg);
   }
-  return sc?.data !== undefined ? sc.data : sc;
+  // Keep a successful envelope when data is explicitly null so callers can
+  // distinguish an empty Swiggy response from a missing/unwrapped payload.
+  return sc?.data !== undefined && sc.data !== null ? sc.data : sc;
 }
 
 function summarize(data) {
-  if (!data || typeof data !== "object") return "";
+  if (data === null) return "null";
+  if (data === undefined) return "undefined";
+  if (typeof data !== "object") return typeof data;
   const parts = [];
-  for (const [k, v] of Object.entries(data)) {
-    if (Array.isArray(v)) parts.push(`${v.length} ${k}`);
-  }
-  return parts.slice(0, 3).join(", ");
+  const walk = (value, prefix = "", depth = 0) => {
+    if (!value || typeof value !== "object" || depth > 2) return;
+    for (const [k, v] of Object.entries(value)) {
+      const name = prefix ? `${prefix}.${k}` : k;
+      if (Array.isArray(v)) parts.push(`${v.length} ${name}`);
+      else if (v && typeof v === "object") {
+        parts.push(`${name} object`);
+        walk(v, name, depth + 1);
+      } else parts.push(`${name}:${typeof v}`);
+    }
+  };
+  walk(data);
+  return parts.length ? parts.slice(0, 8).join(", ") : "empty object";
 }
 
 export async function callTool(server, name, args = {}) {

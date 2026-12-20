@@ -12,6 +12,8 @@ One person starts a group order and shares a link. Everyone picks their own food
 | 🤝 **Chip-in** | The host covers up to ₹X of each friend's share; anyone who orders more pays only the extra | Treats on a budget |
 | 🧾 **Split** | Each person pays for their own food plus a fair share of delivery and taxes | Hostel hangouts, Friday night orders |
 
+In **Split**, a person can mark a dish as shared with guests who agree to share it. The dish price is divided equally among them; the combined Swiggy cart keeps the same item quantity.
+
 Every restaurant, menu, price and bill comes live from Swiggy, through Swiggy's official MCP servers. Nothing is AI-generated and there is no mock data. The prototype **never places an order**: it only fills the host's Swiggy cart, and the host reviews and pays in the Swiggy app.
 
 ---

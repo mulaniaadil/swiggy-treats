@@ -20,6 +20,20 @@ const token = () => crypto.randomBytes(12).toString("hex");
 const shortId = () => crypto.randomBytes(4).toString("hex");
 const cleanName = (n) => String(n || "").replace(/\s*\(Ad\)\s*$/i, "").trim();
 const httpError = (status, msg) => Object.assign(new Error(msg), { status });
+// Keep cart diagnostics to field names only; MCP payloads can contain private data.
+function responseShape(value) {
+  if (value === null) return "null";
+  if (value === undefined) return "undefined";
+  if (Array.isArray(value)) return `array(${value.length})`;
+  if (typeof value !== "object") return typeof value;
+  const keys = Object.keys(value);
+  const nested = ["data", "cart", "result"].filter((key) => Object.hasOwn(value, key))
+    .map((key) => value[key] === null ? `${key}:null` : value[key] && typeof value[key] === "object" ? `${key}:{${Object.keys(value[key]).slice(0, 8).join(",")}}` : `${key}:${typeof value[key]}`);
+  const status = ["statusCode", "statusMessage", "statusTitle", "successful", "errorCodes"]
+    .filter((key) => Object.hasOwn(value, key))
+    .map((key) => `${key}=${Array.isArray(value[key]) ? value[key].slice(0, 4).join("|") : String(value[key]).slice(0, 100)}`);
+  return `{${keys.slice(0, 8).join(",")}}${status.length ? ` ${status.join("; ")}` : ""}${nested.length ? ` ${nested.join(" ")}` : ""}`;
+}
 
 // ---------- restaurants ----------
 export async function searchRestaurants(query, addressId) {
@@ -107,7 +121,7 @@ export async function getOptions(restaurantId, itemId, addressId) {
 const lineKey = (l) => `${l.id}|${(l.choices || []).map((c) => `${c.groupId}:${c.id}`).sort().join(",")}`;
 
 // Check a member's lines against the real menu and options; return priced, normalised lines.
-async function priceLines(group, lines) {
+async function priceLines(group, memberId, lines) {
   const menu = await getMenu(group.restaurant.id, group.addressId);
   const idx = menuIndex(menu);
   const out = new Map();
@@ -128,7 +142,12 @@ async function priceLines(group, lines) {
       }
       label = choices.map((c) => c.name).join(", ");
     }
-    const line = { id: item.id, name: item.name, isVeg: item.isVeg, imageUrl: item.imageUrl, choices, label, price, qty };
+    const activeIds = new Set(group.members.filter((x) => x.rsvp !== "out").map((x) => x.id));
+    const requested = Array.isArray(raw.sharedWith) ? raw.sharedWith.map(String).filter((id) => activeIds.has(id)) : [];
+    const sharedWith = [...new Set([...(requested.length ? requested : [memberId]), memberId].filter((id) => activeIds.has(id)))];
+    // Sharing is available in Split mode. Treat mode keeps the stored selection harmlessly
+    // so switching modes back does not erase a group's split setup.
+    const line = { id: item.id, name: item.name, isVeg: item.isVeg, imageUrl: item.imageUrl, choices, label, price, qty, sharedWith };
     const k = lineKey(line);
     if (out.has(k)) out.get(k).qty += qty; else out.set(k, line);
   }
@@ -221,7 +240,7 @@ export async function setMemberLines(id, memberId, tok, lines) {
   const m = host ? g.members.find((x) => x.id === memberId) : auth(g, memberId, tok);
   if (!m) throw httpError(404, "Member not found.");
   if (g.locked && !host) throw httpError(409, "Ordering for this group has closed.");
-  const priced = await priceLines(g, lines);
+  const priced = await priceLines(g, m.id, lines);
   if (g.style === "cap" && !m.isHost && subtotal(priced) > g.cap) throw httpError(400, `That's over your ₹${g.cap} limit (₹${subtotal(priced)}).`);
   m.lines = priced.map(({ lineTotal, key, ...l }) => l);
   m.done = false;
@@ -251,6 +270,9 @@ export function removeMember(id, tok, memberId) {
   const before = g.members.length;
   g.members = g.members.filter((m) => m.isHost || m.id !== memberId);
   if (g.pickup?.collectorId === memberId) g.pickup.collectorId = null;
+  for (const m of g.members) for (const line of m.lines) {
+    if (Array.isArray(line.sharedWith)) line.sharedWith = line.sharedWith.filter((id) => id !== memberId);
+  }
   if (g.members.length !== before) invalidate(g);
   save();
   return g;
@@ -335,7 +357,7 @@ export async function buildCart(id, tok) {
   const upd = await callTool("food", "update_food_cart", { restaurantId: g.restaurant.id, restaurantName: g.restaurant.name, addressId: g.addressId, cartItems });
   let view = null;
   try { view = await callTool("food", "get_food_cart", { addressId: g.addressId, restaurantName: g.restaurant.name }); } catch { /* use update response */ }
-  readCart(g, view?.data || upd?.data || view || upd || {}, upd?.statusMessage, lines);
+  readCart(g, view?.data || upd?.data || view || upd || {}, upd?.statusMessage, lines, { get: view, update: upd });
   g.cart.coupons = await fetchCoupons(g);
   g.completed = false;
   for (const m of g.members) m.paid = false;
@@ -344,13 +366,18 @@ export async function buildCart(id, tok) {
 }
 
 // Turn Swiggy's cart response into g.cart: lines, pricing, offers, and anything Swiggy didn't add.
-function readCart(g, d, statusMessage, lines = orderLines(g)) {
+function readCart(g, d, statusMessage, lines = orderLines(g), responses = {}) {
   const items = (d.items || []).map((i) => {
     const choices = (i.variants || i.variantsV2 || []).map((v) => ({ groupId: String(v.group_id ?? v.groupId), id: String(v.variation_id ?? v.variationId), name: v.name }));
     return { key: lineKey({ id: String(i.menu_item_id), choices }), id: String(i.menu_item_id), name: i.name, qty: Number(i.quantity) || 0, total: Number(i.final_price ?? i.subtotal ?? i.total) || 0, subtotal: Number(i.subtotal) || null, label: choices.map((c) => c.name).filter(Boolean).join(", "), imageUrl: i.imageUrl || null, isVeg: String(i.is_veg) === "1" };
   });
   const pricing = d.pricing || null;
-  if (!pricing || !items.length) throw httpError(502, statusMessage || "Swiggy didn't return a cart. Please try again.");
+  if (!pricing || !items.length) {
+    const getShape = responses.get === undefined ? "not used" : responseShape(responses.get);
+    const updateShape = responses.update === undefined ? responseShape(d) : responseShape(responses.update);
+    const status = statusMessage ? ` Swiggy said: ${String(statusMessage).slice(0, 120)}` : "";
+    throw httpError(502, `Swiggy cart response was missing items/pricing (get_food_cart: ${getShape}; update_food_cart: ${updateShape}).${status}`);
+  }
   // Show each line at its pre-discount cart price so lines add up to Swiggy's item total; discounts are shown once.
   for (const i of items) i.listTotal = Number(i.subtotal) || i.total;
   if (Math.abs(items.reduce((s, i) => s + i.listTotal, 0) - Number(pricing.item_total || 0)) > 1) for (const i of items) i.listTotal = i.total;
@@ -447,10 +474,22 @@ function bill(g) {
   const { items, pricing } = g.cart;
   const toPay = Math.round(Number(pricing.to_pay) || 0);
   const unitOf = (l) => { const i = matchCart(items, l); return i && i.qty ? i.total / i.qty : l.price; };
-  const rows = g.members.filter((m) => m.rsvp !== "out" && m.lines.length).map((m) => ({
+  const active = g.members.filter((m) => m.rsvp !== "out");
+  const activeIds = new Set(active.map((m) => m.id));
+  const foodByMember = new Map();
+  const itemsByMember = new Map();
+  for (const owner of active) for (const l of owner.lines) {
+    const ids = [...new Set([...(Array.isArray(l.sharedWith) ? l.sharedWith : []), owner.id].filter((id) => activeIds.has(id)))];
+    const share = (unitOf(l) * l.qty) / Math.max(1, ids.length);
+    for (const id of ids) {
+      foodByMember.set(id, (foodByMember.get(id) || 0) + share);
+      if (id === owner.id) itemsByMember.set(id, (itemsByMember.get(id) || 0) + l.qty);
+    }
+  }
+  const rows = active.filter((m) => foodByMember.has(m.id)).map((m) => ({
     memberId: m.id, name: m.name, isHost: m.isHost, paid: m.isHost || m.paid,
-    items: m.lines.reduce((s, l) => s + l.qty, 0),
-    food: m.lines.reduce((s, l) => s + unitOf(l) * l.qty, 0),
+    items: itemsByMember.get(m.id) || 0,
+    food: foodByMember.get(m.id) || 0,
   }));
   const food = rows.reduce((s, r) => s + r.food, 0);
   const extras = toPay - food;
