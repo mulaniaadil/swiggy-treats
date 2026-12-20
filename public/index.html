@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Swiggy Treats · Order together</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="/theme.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body class="bg-[#FAFAFA] text-ink antialiased">
+  <header class="bg-white/90 backdrop-blur border-b border-line sticky top-0 z-30">
+    <div class="max-w-6xl mx-auto px-5 h-16 flex items-center gap-3">
+      <a href="/" class="w-9 h-9 rounded-xl bg-brand grid place-items-center text-white font-extrabold">S</a>
+      <div class="leading-tight">
+        <div class="font-extrabold tracking-tight">Swiggy <span class="text-brand">Treats</span></div>
+        <div class="hidden sm:block text-[11px] text-muted">Order together. Treat or split.</div>
+      </div>
+      <div id="account" class="ml-auto flex items-center gap-2 text-xs"></div>
+    </div>
+  </header>
+
+  <main class="max-w-6xl mx-auto px-5 pb-24">
+    <!-- step 1: set up -->
+    <section id="s-setup" class="stage pt-10 md:pt-14">
+      <div class="max-w-3xl">
+        <div class="text-sm font-bold text-brand">Swiggy Treats</div>
+        <h1 class="text-3xl md:text-[46px] leading-[1.08] font-extrabold tracking-tight mt-1">One group. One order.<br class="hidden md:block" /> Your way to pay.</h1>
+        <p class="text-muted text-base md:text-lg mt-3">Share one link. Everyone picks their own food from the real Swiggy menu. Treat the whole squad, or split it fairly to the rupee.</p>
+      </div>
+
+      <div id="my-groups" class="mt-6"></div>
+
+      <div class="card mt-8 p-5 md:p-7">
+        <div class="text-xs font-bold text-muted uppercase tracking-wider">How are you paying?</div>
+        <div class="grid md:grid-cols-2 gap-3 mt-3">
+          <button class="mode-card" data-mode="treat">
+            <div class="flex items-center gap-3"><div class="text-3xl">🎉</div><div><div class="font-extrabold text-lg">Treat</div><div class="text-sm text-muted">I'm paying for everyone</div></div></div>
+            <div class="text-sm text-muted mt-3">Placement, birthday, results. Everyone picks what they want; you pay one bill.</div>
+          </button>
+          <button class="mode-card" data-mode="split">
+            <div class="flex items-center gap-3"><div class="text-3xl">🧾</div><div><div class="font-extrabold text-lg">Split</div><div class="text-sm text-muted">Everyone pays their share</div></div></div>
+            <div class="text-sm text-muted mt-3">Each person pays for their own food. Delivery and taxes are shared by what each person ordered.</div>
+          </button>
+        </div>
+
+        <div class="mt-6">
+          <div class="text-xs font-bold text-muted uppercase tracking-wider">What's the occasion? <span class="normal-case font-medium">(optional)</span></div>
+          <div id="occasions" class="flex flex-wrap gap-2 mt-3"></div>
+        </div>
+
+        <div id="treat-opts" class="hidden mt-5 fade-in">
+          <label class="flex flex-wrap items-center gap-2 text-sm font-semibold">Limit per person <span class="font-normal text-muted">(optional)</span>: ₹<input id="cap" type="number" min="50" step="10" placeholder="No limit" class="w-28 border border-line rounded-lg px-3 py-2 font-bold" /></label>
+          <div class="text-xs text-muted mt-1">Leave empty to let everyone order freely. With a limit, nobody can add more than that.</div>
+        </div>
+
+        <div class="grid md:grid-cols-2 gap-3 mt-6">
+          <label class="field"><span>Your name</span><input id="host-name" type="text" maxlength="30" placeholder="So friends know who's ordering" /></label>
+          <label class="field"><span>Group name</span><input id="group-name" type="text" maxlength="50" placeholder="e.g. Aadil's Placement Treat" /></label>
+          <label class="field"><span>Deliver to</span><select id="address"><option value="">Connect Swiggy first</option></select></label>
+          <label class="field"><span>Orders close at <span class="font-normal">(optional)</span></span><input id="closes" type="time" /></label>
+        </div>
+        <div class="flex items-center gap-3 mt-6">
+          <div class="text-xs text-muted hidden md:block">Real menus and prices from Swiggy. Nothing is ordered until you pay in the Swiggy app.</div>
+          <button id="btn-next" class="btn-primary ml-auto">Choose restaurant →</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- step 2: restaurant -->
+    <section id="s-rest" class="stage hidden pt-10">
+      <button class="btn-ghost -ml-2 text-sm" onclick="show('setup')">← Back</button>
+      <h2 class="text-2xl md:text-3xl font-extrabold tracking-tight mt-2">Where are we ordering from?</h2>
+      <p class="text-muted mt-1" id="rest-sub">Restaurants open now that deliver to you.</p>
+      <form id="rest-form" class="flex gap-2 mt-5 max-w-xl">
+        <input id="rest-q" class="input" placeholder="Search a dish or restaurant, e.g. biryani" />
+        <button class="btn-primary shrink-0">Search</button>
+      </form>
+      <div class="flex flex-wrap gap-2 mt-3" id="quick"></div>
+      <div id="rest-list" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-5 mt-6"></div>
+    </section>
+  </main>
+
+  <div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 hidden"></div>
+  <script src="/common.js"></script>
+  <script src="/home.js"></script>
+</body>
+</html>

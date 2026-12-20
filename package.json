@@ -1,0 +1,19 @@
+{
+  "name": "swiggy-treats-prototype",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Food for Thought 2.0 prototype: AI treat planner on Swiggy MCP",
+  "scripts": {
+    "start": "node src/server.js",
+    "schemas": "node scripts/dump-schemas.js",
+    "models": "node scripts/list-gemini-models.js"
+  },
+  "dependencies": {
+    "@google/genai": "^3.12.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "qrcode": "^1.5.4"
+  }
+}
